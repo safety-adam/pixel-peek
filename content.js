@@ -1,6 +1,4 @@
 (function () {
-  const DATA_IMAGE_RE = /data:image\/[^\s"'<>]+/;
-
   let tooltip = null;
   let activeTarget = null;
 
@@ -31,6 +29,10 @@
     });
 
     const img = document.createElement('img');
+
+    // Hide tooltip silently if the extracted URL turns out to be truncated/invalid
+    img.onerror = () => removeTooltip();
+
     img.src = dataUrl;
     Object.assign(img.style, {
       maxWidth:     '400px',
@@ -39,7 +41,6 @@
       borderRadius: '4px',
     });
 
-    // Show a small label so the user knows the format
     const label = document.createElement('span');
     const mime = dataUrl.match(/data:([^;]+)/)?.[1] ?? 'image';
     label.textContent = mime;
@@ -60,25 +61,20 @@
   function placeTooltip(clientX, clientY) {
     if (!tooltip) return;
 
-    // Read dimensions after DOM insertion
     const tw = tooltip.offsetWidth;
     const th = tooltip.offsetHeight;
     const vw = window.innerWidth;
     const vh = window.innerHeight;
-
     const OFFSET = 16;
+
     let left = clientX + OFFSET;
     let top  = clientY + OFFSET;
 
     if (left + tw > vw) left = clientX - tw - OFFSET;
     if (top  + th > vh) top  = clientY - th - OFFSET;
 
-    // Clamp to viewport edges
-    left = Math.max(4, left);
-    top  = Math.max(4, top);
-
-    tooltip.style.left = left + 'px';
-    tooltip.style.top  = top  + 'px';
+    tooltip.style.left = Math.max(4, left) + 'px';
+    tooltip.style.top  = Math.max(4, top)  + 'px';
   }
 
   function removeTooltip() {
@@ -91,47 +87,92 @@
   // ── Data URL extraction ────────────────────────────────────────────────────
 
   /**
-   * Returns a data:image URL found on the element, or null.
+   * Walk up the DOM from `el` (up to MAX_WALK ancestors) looking for any
+   * element that contains a data:image URL — in an attribute or in its text.
    *
-   * Priority:
-   *  1. href / src attribute  (e.g. <a href="data:image/...">)
-   *  2. value attribute       (e.g. <input value="data:image/...">)
-   *  3. Leaf text content that starts with "data:image" (trimmed)
+   * Returns { dataUrl, matchedEl } or null.
+   *
+   * Why walk up? JSON viewer extensions often wrap the string value in a
+   * <span> that has child elements (quote chars, copy buttons, etc.), so the
+   * hovered leaf node is an inner child rather than the span with the text.
    */
-  function extractDataUrl(el) {
-    // Attribute checks
+  const MAX_WALK = 5;
+
+  function findDataUrl(startEl) {
+    let el = startEl;
+    for (let i = 0; i < MAX_WALK && el && el !== document.body; i++, el = el.parentElement) {
+      const url = extractFromElement(el);
+      if (url) return { dataUrl: url, matchedEl: el };
+    }
+    return null;
+  }
+
+  function extractFromElement(el) {
+    // 1. Attributes: href / src / value
     for (const attr of ['href', 'src', 'value']) {
       const val = el.getAttribute(attr);
-      if (val && val.trimStart().startsWith('data:image')) {
-        return val.trim();
+      if (val && val.includes('data:image')) {
+        return sanitiseUrl(val);
       }
     }
 
-    // Text-node check: only consider leaf elements (no child elements) so we
-    // don't greedily match large containers that merely contain a data URL
-    // somewhere deep inside.
-    if (el.childElementCount === 0) {
-      const text = (el.textContent || '').trim();
-      if (text.startsWith('data:image')) {
-        const m = text.match(DATA_IMAGE_RE);
-        if (m) return m[0];
+    // 2. Any data-* attribute (some JSON viewers store the raw value here)
+    if (el.dataset) {
+      for (const val of Object.values(el.dataset)) {
+        if (typeof val === 'string' && val.includes('data:image')) {
+          return sanitiseUrl(val);
+        }
       }
+    }
+
+    // 3. Text content — no leaf restriction.
+    //    JSON viewer spans have child <wbr>/quote elements but the combined
+    //    textContent still contains the data URL.
+    //    We do a rough size guard: skip elements wider than ~1 MB of text so
+    //    we don't regex-scan the entire page body on every mouse move.
+    const text = el.textContent || '';
+    if (text.length < 1_500_000 && text.includes('data:image')) {
+      return sanitiseUrl(text);
     }
 
     return null;
   }
 
+  /**
+   * Pull the data:image URL out of a string that may contain surrounding
+   * content (quotes, whitespace, other JSON).  Also strips any whitespace
+   * that a JSON viewer might have inserted for line-wrapping.
+   */
+  function sanitiseUrl(text) {
+    // Match from "data:image" up to the first unambiguous delimiter.
+    // We allow \s inside the match and strip it afterwards to handle
+    // viewers that insert <wbr> / newlines every N characters.
+    const m = text.match(/data:image\/[A-Za-z0-9+\-./]+;base64,[A-Za-z0-9+/=\s]+/);
+    if (!m) return null;
+    const url = m[0].replace(/\s/g, '');
+    // Require a minimum viable length (~50 chars of base64 after the header)
+    return url.length > 60 ? url : null;
+  }
+
   // ── Event listeners ────────────────────────────────────────────────────────
 
   document.addEventListener('mouseover', function (e) {
-    const target = e.target;
-    if (target === activeTarget) return;
+    const result = findDataUrl(e.target);
 
-    const dataUrl = extractDataUrl(target);
-    if (dataUrl) {
-      activeTarget = target;
-      showTooltip(dataUrl, e.clientX, e.clientY);
+    if (!result) {
+      // Moved onto something with no data URL — clear state
+      if (activeTarget && !activeTarget.contains(e.target)) {
+        activeTarget = null;
+        removeTooltip();
+      }
+      return;
     }
+
+    const { dataUrl, matchedEl } = result;
+    if (matchedEl === activeTarget) return; // already showing for this element
+
+    activeTarget = matchedEl;
+    showTooltip(dataUrl, e.clientX, e.clientY);
   }, true);
 
   document.addEventListener('mousemove', function (e) {
@@ -139,9 +180,13 @@
   }, true);
 
   document.addEventListener('mouseout', function (e) {
-    if (e.target === activeTarget) {
-      activeTarget = null;
-      removeTooltip();
+    if (!activeTarget) return;
+    // Hide when the mouse leaves the matched element entirely
+    if (e.target === activeTarget || activeTarget.contains(e.target)) {
+      if (!activeTarget.contains(e.relatedTarget)) {
+        activeTarget = null;
+        removeTooltip();
+      }
     }
   }, true);
 })();

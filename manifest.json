@@ -1,0 +1,17 @@
+{
+  "manifest_version": 3,
+  "name": "Pixel Peek",
+  "version": "1.0.0",
+  "description": "Hover over data:image strings to instantly preview the image in a tooltip.",
+  "content_scripts": [
+    {
+      "matches": ["<all_urls>"],
+      "js": ["content.js"]
+    }
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  }
+}

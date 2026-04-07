@@ -107,6 +107,15 @@
     return null;
   }
 
+  /** Concatenate only the direct Text-node children of el (not descendants). */
+  function ownTextContent(el) {
+    let s = '';
+    for (const node of el.childNodes) {
+      if (node.nodeType === Node.TEXT_NODE) s += node.textContent;
+    }
+    return s;
+  }
+
   function extractFromElement(el) {
     // 1. Attributes: href / src / value
     for (const attr of ['href', 'src', 'value']) {
@@ -125,14 +134,13 @@
       }
     }
 
-    // 3. Text content — no leaf restriction.
-    //    JSON viewer spans have child <wbr>/quote elements but the combined
-    //    textContent still contains the data URL.
-    //    We do a rough size guard: skip elements wider than ~1 MB of text so
-    //    we don't regex-scan the entire page body on every mouse move.
-    const text = el.textContent || '';
-    if (text.length < 1_500_000 && text.includes('data:image')) {
-      return sanitiseUrl(text);
+    // 3. Own text nodes only — do NOT use textContent (which includes all
+    //    descendant text) or we'd match every ancestor div that happens to
+    //    contain a data URL somewhere deep in its subtree.
+    //    We concatenate only the direct Text-node children of this element.
+    const ownText = ownTextContent(el);
+    if (ownText.includes('data:image')) {
+      return sanitiseUrl(ownText);
     }
 
     return null;

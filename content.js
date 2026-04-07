@@ -25,7 +25,6 @@
       display:         'flex',
       flexDirection:   'column',
       alignItems:      'center',
-      gap:             '6px',
     });
 
     const img = document.createElement('img');
@@ -41,18 +40,7 @@
       borderRadius: '4px',
     });
 
-    const label = document.createElement('span');
-    const mime = dataUrl.match(/data:([^;]+)/)?.[1] ?? 'image';
-    label.textContent = mime;
-    Object.assign(label.style, {
-      color:      '#aaa',
-      fontSize:   '10px',
-      fontFamily: 'monospace',
-      userSelect: 'none',
-    });
-
     tooltip.appendChild(img);
-    tooltip.appendChild(label);
     document.documentElement.appendChild(tooltip);
 
     placeTooltip(clientX, clientY);
